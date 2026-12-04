@@ -627,7 +627,7 @@
             }
             const cuore=document.createElement("button");
             const preferito=preferiti.includes(brano.id);
-            riempiRiga(riga, brano.nome, brano.file ? null : "Nel cloud" + (brano.dimensione ? " · " + Math.round(brano.dimensione/1048576) + " MB" : ""));
+            riempiRiga(riga, brano.nome, brano.file ? null : "Nel cloud" + (brano.dimensione ? " · " + Math.round(brano.dimensione / 1048576) + " MB" : ""), brano.copertina);
 
             if(numero===corrente) {
                 riga.style.fontWeight="bold";
@@ -860,7 +860,7 @@
                 if(numero===-1) return;
 
                 const riga=document.createElement("li");
-                riempiRiga(riga, brani[numero].nome);
+                riempiRiga(riga, brani[numero].nome, null, brani[numero].copertina);
                 if (numero===corrente) {
                     riga.style.fontWeight="bold";
                 }
@@ -1044,7 +1044,7 @@
                 if (numero === -1) return;
 
                 const riga = document.createElement("li");
-                riempiRiga(riga, brani[numero].nome);
+                riempiRiga(riga, brani[numero].nome, null, brani[numero].copertina);
                 if (numero === corrente) {
                     riga.style.fontWeight = "bold";
                 }
@@ -1067,7 +1067,7 @@
                 if (numero===-1) return;
 
                 const riga=document.createElement("li");
-                riempiRiga(riga, brani[numero].nome);
+                riempiRiga(riga, brani[numero].nome, null, brani[numero].copertina);
 
                 if (numero===corrente) {
                     riga.style.fontWeight="bold";
