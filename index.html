@@ -15,10 +15,10 @@
     :root {
         color-scheme: light dark;
         --sfondo: light-dark(#ffffff, #000000);
-        --testo: light-dark(#1d1d1f, #f5f5f7);
-        --secondario: light-dark(#6e6e73, #98989d);
+        --testo: light-dark(#1c1c1e, #ffffff);
+        --secondario: light-dark(#8e8e93, #98989f);
         --linea: light-dark(#e5e5ea, #2c2c2e);
-        --pannello: light-dark(#f5f5f7, #1c1c1e);
+        --pannello: light-dark(#f2f2f7, #1c1c1e);
         --accento: #fa2d48;
     }
 
@@ -31,19 +31,21 @@
         padding-bottom: 210px;
         background: var(--sfondo);
         color: var(--testo);
-        font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        line-height: 1.35;
         padding-bottom: calc(210px + env(safe-area-inset-bottom, 0px));
     }
+
+    h1 { font-size: 2.1rem; font-weight: 800; letter-spacing: -0.02em; margin: 8px 0 20px; }
+
+    h2 { font-size: 1.25rem; font-weight: 700; letter-spacing: -0.01em; margin: 32px 0 10px; }
 
     .schermata {
         max-width: 720px;
         margin: 0 auto;
-        padding: 24px 16px;
+        padding: 28px 20px;
     }
-
-    h1 { font-size: 2rem; margin: 0 0 16px; }
-
-    h2 { font-size: 1.2rem; margin: 28px 0 8px; }
 
     input[type="text"], input[type="search"], input[type="email"], input[type="password"], select {
         width: 100%;
@@ -54,6 +56,13 @@
         background: var(--pannello);
         color: var(--testo);
         font: inherit;
+    }
+
+    input::placeholder { color: var(--secondario); }
+
+    input:focus, select:focus {
+        outline: none;
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--accento) 45%, transparent);
     }
 
     input[type="file"] { font: inherit; color: var(--secondario); }
@@ -348,6 +357,10 @@
     }
 
     .azioniGrandi { display: flex; align-items: center; gap: 16px; }
+
+    html { -webkit-text-size-adjust: 100%; }
+
+    button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
     </style>
 </head>
 <body>
