@@ -8,6 +8,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <link rel="manifest" href="manifest.json">
     <link rel="apple-touch-icon" href="icone/icona-180.png">
+    <link rel="icon" href="icone/icona-192.png">
     <meta name="theme-color" content="#fa2d48">
     <title>apple music</title>
     <style>
@@ -1283,7 +1284,7 @@
 
         document.addEventListener("keydown", function (evento) {
             if(evento.code!=="Space") return;
-            if(evento.target.matches('input([type="range"]), select')) return;
+            if(evento.target.matches('input:not([type="range"]), select')) return;
 
             evento.preventDefault();
 
