@@ -704,15 +704,36 @@
             return tela.toDataURL("image/png");
         }
 
-        function aggiornaSchermataBlocco(brano) {
-            if(!("mediaSession" in navigator)) return;
+        function blobInDataUrl(blob) {
+            return new Promise(function (risolvi, rifiuta) {
+                const lettore = new FileReader();
+                lettore.onload = function () { risolvi(lettore.result); };
+                lettore.onerror = function () { rifiuta(lettore.error); };
+                lettore.readAsDataURL(blob);
+            });
+        }
 
-            navigator.mediaSession.metadata=new MediaMetadata({
+        async function aggiornaSchermataBlocco(brano) {
+            if (!("mediaSession" in navigator)) return;
+
+            let immagine = immagineCopertina(brano.nome);
+            let tipo = "image/png";
+
+            if (brano.copertina) {
+                try {
+                    immagine = await blobInDataUrl(brano.copertina);
+                    tipo = "image/jpeg";
+                } catch (e) {
+                    immagine = immagineCopertina(brano.nome);
+                }
+            }
+
+            if (!brani[corrente] || brani[corrente].id !== brano.id) return;
+
+            navigator.mediaSession.metadata = new MediaMetadata({
                 title: brano.nome,
-                artist:"La mia musica",
-                artwork: [
-                    {src:immagineCopertina(brano.nome), sizes:"512x512", type:"image/png"}
-                ]
+                artist: "La mia musica",
+                artwork: [{ src: immagine, sizes: "512x512", type: tipo }]
             });
         }
 
@@ -1501,6 +1522,13 @@
             return brano.nomeFile || (brano.file ? brano.file.name:"");
         }
 
+        async function aggiornaRecord(id, modifiche) {
+            const attuale = await aspetta(archivio("readonly").get(id));
+            if (!attuale) return false;
+            await aspetta(archivio("readwrite").put(Object.assign({}, attuale, modifiche)));
+            return true;
+        }
+
         let sincronizzando = false;
         let ultimaSync = 0;
 
@@ -1522,14 +1550,17 @@
             let caricati = 0;
             let nuovi = 0;
             let eliminati = 0;
+            let copertine = 0;
 
             try {
                 stato.textContent = "Controllo l'archivio...";
                 const elenco = await chiamaServer("/brani");
                 if (!elenco.ok) throw new Error("Elenco non disponibile (" + elenco.status + ")");
 
-                const remoti = (await elenco.json()).brani;
+                const dati = await elenco.json();
+                const remoti = dati.brani;
                 const sulServer = remoti.map(function (r) { return r.nome; });
+
                 const affidabile = remoti.length < 1000 && (remoti.length > 0 || vistiSulServer.length <= 1);
 
                 const eliminatiAltrove = brani.filter(function (b) {
@@ -1549,7 +1580,6 @@
                 const daCaricare = soloAscolto ? [] : brani.filter(function (b) {
                     return b.file && !sulServer.includes(nomeFile(b)) && !nomiEliminati.includes(nomeFile(b));
                 });
-
                 for (const b of daCaricare) {
                     stato.textContent = "Carico " + (caricati + 1) + " di " + daCaricare.length + ": " + b.nome;
                     const r = await chiamaServer("/brani/" + encodeURIComponent(nomeFile(b)), { method: "PUT", body: b.file });
@@ -1560,7 +1590,6 @@
                 const nuoviRemoti = remoti.filter(function (r) {
                     return !nomiLocali.includes(r.nome) && !rimossi.includes(r.nome);
                 });
-
                 for (const r of nuoviRemoti) {
                     await aspetta(archivio("readwrite").add({
                         nome: r.nome.replace(/\.[^.]+$/, ""),
@@ -1572,18 +1601,56 @@
                 }
 
                 if (affidabile) {
-                    vistiSulServer=sulServer.concat(daCaricare.map(nomeFile));
+                    vistiSulServer = sulServer.concat(daCaricare.map(nomeFile));
                     salvaVisti();
                 }
 
-                if (caricati+nuovi>0) await caricaBrani();
+                if (caricati + nuovi > 0) await caricaBrani();
+
+                if (Array.isArray(dati.copertine)) {
+                    if (!soloAscolto) {
+                        const daCaricareCop = brani.filter(function (b) {
+                            return b.copertina && !dati.copertine.includes(nomeFile(b) + ".jpg");
+                        });
+                        for (const b of daCaricareCop) {
+                            stato.textContent = "Carico copertina " + (copertine + 1) + " di " + daCaricareCop.length + "...";
+                            const r = await chiamaServer("/copertine/" + encodeURIComponent(nomeFile(b) + ".jpg"), {
+                                method: "PUT",
+                                body: b.copertina
+                            });
+                            if (!r.ok) throw new Error("Caricamento copertina non riuscito (" + r.status + ")");
+                            copertine++;
+                        }
+                    }
+
+                    const daScaricareCop = brani.filter(function (b) {
+                        return !b.copertina && dati.copertine.includes(nomeFile(b) + ".jpg");
+                    });
+                    let scaricateCop = 0;
+                    for (const b of daScaricareCop) {
+                        stato.textContent = "Scarico copertina " + (scaricateCop + 1) + " di " + daScaricareCop.length + "...";
+                        const r = await chiamaServer("/copertine/" + encodeURIComponent(nomeFile(b) + ".jpg"));
+                        if (!r.ok) continue;
+
+                        const blob = await r.blob();
+                        await aggiornaRecord(b.id, { copertina: new Blob([blob], { type: "image/jpeg" }) });
+                        scaricateCop++;
+                    }
+
+                    if (scaricateCop > 0) {
+                        copertine += scaricateCop;
+                        await caricaBrani();
+                    }
+                }
 
                 const ora = new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
-                stato.textContent = (caricati + nuovi + eliminati === 0
+                const totale = caricati + nuovi + eliminati + copertine;
+                stato.textContent = (totale === 0
                     ? "Tutto aggiornato"
-                    : caricati + " caricati, " + nuovi + " nuovi, " + eliminati + " eliminati") + " (" + ora + ").";
+                    : caricati + " caricati, " + nuovi + " nuovi, " + eliminati + " eliminati, " + copertine + " copertine") +
+                    " (" + ora + ").";
             } catch (e) {
-                console.error("Sincronizzazione:", e)
+                console.error("Sincronizzazione:", e);
                 if (e.message === "Non autorizzato") {
                     stato.textContent = "Accedi di nuovo per sincronizzare.";
                 } else if (e instanceof TypeError) {
@@ -1612,7 +1679,7 @@
 
                 const blob = await r.blob();
                 const file = new File([blob], nomeFile(brano), { type: tipoAudio(nomeFile(brano), blob.type) });
-                await aspetta(archivio("readwrite").put(Object.assign({}, brano, { file: file })));
+                await aggiornaRecord(brano.id, { file: file });;
             } catch (e) {
                 if (e.message !== "Non autorizzato") {
                     alert(e instanceof TypeError ? "Server non raggiungibile." : e.message);
