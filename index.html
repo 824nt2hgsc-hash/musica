@@ -504,6 +504,8 @@
         let playlistAperta=null;
         let recenti=JSON.parse(localStorage.getItem("recenti") || "[]");
         let rimossi=JSON.parse(localStorage.getItem("rimossi") || "[]");
+        let copertineServer = new Set(JSON.parse(localStorage.getItem("coperServer") || "[]"));
+        let accessoCopertine = JSON.parse(localStorage.getItem("coperAccesso") || "null");
         let casuale=false;
         let ripeti=0;
         let preferiti=JSON.parse(localStorage.getItem("preferti") || "[]");
@@ -640,7 +642,7 @@
             }
             const cuore=document.createElement("button");
             const preferito=preferiti.includes(brano.id);
-            riempiRiga(riga, brano.nome, brano.file ? null : "Nel cloud" + (brano.dimensione ? " · " + Math.round(brano.dimensione / 1048576) + " MB" : ""), brano.copertina);
+            riempiRiga(riga, brano.nome, brano.file ? null : "Nel cloud" + (brano.dimensione ? " · " + Math.round(brano.dimensione / 1048576) + " MB" : ""), copertinaDi(brano));
 
             if(numero===corrente) {
                 riga.style.fontWeight="bold";
@@ -732,13 +734,20 @@
             let immagine = immagineCopertina(brano.nome);
             let tipo = "image/png";
 
-            if (brano.copertina) {
-                try {
+            try {
+                if (brano.copertina) {
                     immagine = await blobInDataUrl(brano.copertina);
                     tipo = "image/jpeg";
-                } catch (e) {
-                    immagine = immagineCopertina(brano.nome);
+                } else if (copertineServer.has(nomeFile(brano) + ".jpg")) {
+                    const r = await chiamaServer("/copertine/" + encodeURIComponent(nomeFile(brano) + ".jpg"));
+                    if (r.ok) {
+                        immagine = await blobInDataUrl(await r.blob());
+                        tipo = "image/jpeg";
+                    }
                 }
+            } catch (e) {
+                immagine = immagineCopertina(brano.nome);
+                tipo = "image/png";
             }
 
             if (!brani[corrente] || brani[corrente].id !== brano.id) return;
@@ -757,20 +766,28 @@
             return urlCopertine.get(blob);
         }
 
-        function copertina(nome, blob) {
-            const c=document.createElement("div");
-            c.className="copertina";
+        function copertina(nome, sorgente) {
+            const c = document.createElement("div");
+            c.className = "copertina";
+            c.style.background = colore(nome);
+            c.textContent = nome.charAt(0).toUpperCase();
 
-            if(blob) {
-                c.style.backgroundImage="url('" + urlDi(blob) + "')";
-                c.style.backgroundSize="cover";
-                c.style.backgroundPosition="center";
+            if (!sorgente) return c;
 
-                return c;
+            function mostra(indirizzo) {
+                c.style.backgroundImage = 'url("' + indirizzo + '")';
+                c.style.backgroundSize = "cover";
+                c.style.backgroundPosition = "center";
+                c.textContent = "";
             }
 
-            c.style.background=colore(nome);
-            c.textContent=nome.charAt(0).toUpperCase();
+            if (typeof sorgente === "string") {
+                const prova = new Image();
+                prova.onload = function () { mostra(sorgente); };
+                prova.src = sorgente;
+            } else {
+                mostra(urlDi(sorgente));
+            }
 
             return c;
         }
@@ -894,7 +911,7 @@
                 if(numero===-1) return;
 
                 const riga=document.createElement("li");
-                riempiRiga(riga, brani[numero].nome, null, brani[numero].copertina);
+                riempiRiga(riga, brani[numero].nome, null, copertinaDi(brani[numero]));
                 if (numero===corrente) {
                     riga.style.fontWeight="bold";
                 }
@@ -1078,7 +1095,7 @@
                 if (numero === -1) return;
 
                 const riga = document.createElement("li");
-                riempiRiga(riga, brani[numero].nome, null, brani[numero].copertina);
+                riempiRiga(riga, brani[numero].nome, null, copertinaDi(brani[numero]));
                 if (numero === corrente) {
                     riga.style.fontWeight = "bold";
                 }
@@ -1101,7 +1118,7 @@
                 if (numero===-1) return;
 
                 const riga=document.createElement("li");
-                riempiRiga(riga, brani[numero].nome, null, brani[numero].copertina);
+                riempiRiga(riga, brani[numero].nome, null, copertinaDi(brani[numero]));
 
                 if (numero===corrente) {
                     riga.style.fontWeight="bold";
@@ -1127,7 +1144,7 @@
                 return;
             }
 
-            contenitore.appendChild(copertina(b.nome, b.copertina));
+            contenitore.appendChild(copertina(b.nome, copertinaDi(b)));
             document.getElementById("titoloGrande").textContent=b.nome;
         }
         
@@ -1535,6 +1552,28 @@
             return brano.nomeFile || (brano.file ? brano.file.name:"");
         }
 
+        function copertinaDi(brano) {
+            if (brano.copertina) return brano.copertina;
+
+            const nome = nomeFile(brano) + ".jpg";
+            if (accessoCopertine && accessoCopertine.scade > Date.now() && copertineServer.has(nome)) {
+                return accessoCopertine.base + encodeURIComponent(nome) + "?Authorization=" + encodeURIComponent(accessoCopertine.token);
+            }
+            return null;
+        }
+
+        async function aggiornaAccessoCopertine() {
+            if (accessoCopertine && accessoCopertine.scade - Date.now() > 10 * 60 * 1000) return false;
+
+            const r = await chiamaServer("/accesso-copertine");
+            if (!r.ok) return false;
+
+            const d = await r.json();
+            accessoCopertine = { base: d.base, token: d.token, scade: Date.now() + d.durata };
+            localStorage.setItem("coperAccesso", JSON.stringify(accessoCopertine));
+            return true;
+        }
+
         async function aggiornaRecord(id, modifiche) {
             const attuale = await aspetta(archivio("readonly").get(id));
             if (!attuale) return false;
@@ -1621,38 +1660,36 @@
                 if (caricati + nuovi > 0) await caricaBrani();
 
                 if (Array.isArray(dati.copertine)) {
+                    const elencoPrima = JSON.stringify(Array.from(copertineServer).sort());
+                    copertineServer = new Set(dati.copertine);
+
                     if (!soloAscolto) {
                         const daCaricareCop = brani.filter(function (b) {
-                            return b.copertina && !dati.copertine.includes(nomeFile(b) + ".jpg");
+                            return b.copertina && !copertineServer.has(nomeFile(b) + ".jpg");
                         });
-                        for (const b of daCaricareCop) {
-                            stato.textContent = "Carico copertina " + (copertine + 1) + " di " + daCaricareCop.length + "...";
+                        let fatte = 0;
+
+                        await inParallelo(daCaricareCop, 3, async function (b) {
                             const r = await chiamaServer("/copertine/" + encodeURIComponent(nomeFile(b) + ".jpg"), {
                                 method: "PUT",
                                 body: b.copertina
                             });
                             if (!r.ok) throw new Error("Caricamento copertina non riuscito (" + r.status + ")");
-                            copertine++;
-                        }
+
+                            copertineServer.add(nomeFile(b) + ".jpg");
+                            fatte++;
+                            stato.textContent = "Carico copertine: " + fatte + " di " + daCaricareCop.length + "...";
+                        });
+                        copertine += fatte;
                     }
 
-                    const daScaricareCop = brani.filter(function (b) {
-                        return !b.copertina && dati.copertine.includes(nomeFile(b) + ".jpg");
-                    });
-                    let scaricateCop = 0;
-                    for (const b of daScaricareCop) {
-                        stato.textContent = "Scarico copertina " + (scaricateCop + 1) + " di " + daScaricareCop.length + "...";
-                        const r = await chiamaServer("/copertine/" + encodeURIComponent(nomeFile(b) + ".jpg"));
-                        if (!r.ok) continue;
+                    const nuovoAccesso = await aggiornaAccessoCopertine();
+                    localStorage.setItem("coperServer", JSON.stringify(Array.from(copertineServer)));
 
-                        const blob = await r.blob();
-                        await aggiornaRecord(b.id, { copertina: new Blob([blob], { type: "image/jpeg" }) });
-                        scaricateCop++;
-                    }
-
-                    if (scaricateCop > 0) {
-                        copertine += scaricateCop;
+                    const elencoDopo = JSON.stringify(Array.from(copertineServer).sort());
+                    if (nuovoAccesso || elencoPrima !== elencoDopo) {
                         await caricaBrani();
+                        aggiornaPieno();
                     }
                 }
 
