@@ -1584,6 +1584,23 @@
         let sincronizzando = false;
         let ultimaSync = 0;
 
+        async function inParallelo(elementi, limite, lavoro) {
+            let indice = 0;
+
+            async function operaio() {
+                while (indice < elementi.length) {
+                    const i = indice++;
+                    await lavoro(elementi[i], i);
+                }
+            }
+
+            const operai = Array.from(
+                { length: Math.min(limite, elementi.length) },
+                operaio
+            );
+            await Promise.all(operai);
+        }
+
         async function sincronizza() {
             const bottone = document.getElementById("sincronizza");
             const stato = document.getElementById("statoSync");
