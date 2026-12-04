@@ -394,6 +394,8 @@
         <button id="sincronizza">Sincronizza</button>
         <p id="statoSync" class="nota"></p>
         <input type="file" id="scelta" accept=".flac" multiple>
+        <button id="caricaCartella">Carica cartella</button>
+        <input type="file" id="sceltaCartella" webkitdirectory multiple hidden>
         <p id="notaSoloAscolto" class="nota" hidden>Su questo dispositivo i brani si caricano solo dal computer.</p>
         <ul id="lista"></ul>
     </section>
@@ -564,6 +566,52 @@
             await caricaBrani();
         }
 
+        async function riduciCopertina(file) {
+            const immagine=await createImageBitmap(file);
+            const lato=Math.min(immagine.width, immagine.height);
+            const misura=Math.min(512, lato);
+
+            const tela=document.createElement("canvas");
+            tela.width=misura;
+            tela.height=misura;
+
+            tela.getContext("2d").drawImage(
+                immagine,
+                (immagine.width-lato)/2, (immagine.height-lato)/2, lato, lato, 0, 0, misura, misura
+            );
+            immagine.close();
+
+            return new Promise(function (risolvi, rifiuta) {
+                tela.toBlob(function (blob) {
+                    if(blob) risolvi(blob);
+                    else rifiuta(new Error("Immagine non convertibile"));
+                }, "image/jpeg", 0.85);
+            });
+        }
+
+        function trovaCopertina(file, immagini) {
+            const parti=file.webkitRelativePath.split("/");
+            parti.pop();
+
+            while(parti.length>0) {
+                const trovate=immagini.get(parti.join("/"));
+                if(trovate) {
+                    return trovate.find(function(f) {return /^(cover|folder|front)\./i.test(f.name);}) || trovate[0];
+                }
+
+                parti.pop();
+            }
+
+            return null;
+        }
+
+        const copertineRidotte=new Map();
+
+        function copertinaRidotta(immagine) {
+            if(!copertineRidotte.has(immagine)) copertineRidotte.set(immagine, riduciCopertina(immagine));
+            return copertineRidotte.get(immagine);
+        }
+
         function creaRiga(brano, numero) {
             const riga=document.createElement("li");
             const elimina=document.createElement("button");
@@ -667,17 +715,32 @@
             });
         }
 
-        function copertina(nome) {
-            const c=document.createElement("div");
+        const urlCopertine=new WeakMap();
 
+        function urlDi(blob) {
+            if(!urlCopertine.has(blob)) urlCopertine.set(blob, URL.createObjectURL(blob));
+            return urlCopertine.get(blob);
+        }
+
+        function copertina(nome, blob) {
+            const c=document.createElement("div");
             c.className="copertina";
+
+            if(blob) {
+                c.style.backgroundImage="url('" + urlDi(blob) + "')";
+                c.style.backgroundSize="cover";
+                c.style.backgroundPosition="center";
+
+                return c;
+            }
+
             c.style.background=colore(nome);
             c.textContent=nome.charAt(0).toUpperCase();
 
             return c;
         }
 
-        function riempiRiga(riga, nome, sotto) {
+        function riempiRiga(riga, nome, sotto, blob) {
             const testo=document.createElement("div");
             const titolo=document.createElement("div");
 
@@ -692,7 +755,7 @@
                 testo.appendChild(piccolo);
             }
 
-            riga.appendChild(copertina(nome));
+            riga.appendChild(copertina(nome, blob));
             riga.appendChild(testo);
         }
 
@@ -833,6 +896,73 @@
         function idsAttivi() {
             return coda.length>0 ?coda : brani.map(function (b) {return b.id;});
         }
+
+        const sceltaCartella = document.getElementById("sceltaCartella");
+
+        document.getElementById("caricaCartella").addEventListener("click", function () {
+            sceltaCartella.click();
+        });
+
+        sceltaCartella.addEventListener("change", async function () {
+            const tutti = Array.from(sceltaCartella.files);
+            const audio = tutti.filter(function (f) { return /\.(mp3|flac|m4a|wav|ogg|aac)$/i.test(f.name); });
+            const immagini = new Map();
+
+            tutti.filter(function (f) { return /\.(jpe?g|png|webp)$/i.test(f.name); }).forEach(function (f) {
+                const parti = f.webkitRelativePath.split("/");
+                parti.pop();
+                const cartella = parti.join("/");
+                if (!immagini.has(cartella)) immagini.set(cartella, []);
+                immagini.get(cartella).push(f);
+            });
+
+            const esistenti = new Map(brani.map(function (b) {
+                return [nomeFile(b) + "|" + (b.file ? b.file.size : b.dimensione), b];
+            }));
+
+            let nuovi = 0;
+            let aggiunte = 0;
+            let senza = 0;
+
+            for (const file of audio) {
+                const trovata = trovaCopertina(file, immagini);
+                let blob = null;
+
+                if (trovata) {
+                    try {
+                        blob = await copertinaRidotta(trovata);
+                    } catch (e) {
+                        blob = null;
+                    }
+                }
+                if (!blob) senza++;
+
+                const chiave = file.name + "|" + file.size;
+                const esistente = esistenti.get(chiave);
+
+                if (esistente) {
+                    if (blob && !esistente.copertina) {
+                        await aspetta(archivio("readwrite").put(Object.assign({}, esistente, { copertina: blob })));
+                        aggiunte++;
+                    }
+                    continue;
+                }
+
+                const nome = file.name.replace(/\.[^.]+$/, "");
+                await aspetta(archivio("readwrite").add({ nome: nome, nomeFile: file.name, file: file, copertina: blob }));
+                rimossi = rimossi.filter(function (n) { return n !== file.name; });
+                esistenti.set(chiave, { copertina: blob });
+                nuovi++;
+            }
+
+            sceltaCartella.value = "";
+            salvaRimossi();
+            await caricaBrani();
+            sincronizza();
+
+            alert(nuovi + " brani nuovi, " + aggiunte + " copertine aggiunte a brani già presenti" +
+                (senza > 0 ? ", " + senza + " senza copertina" : "") + ".");
+        });
 
         document.getElementById("creaPlaylist").addEventListener("click", function () {
             const campo=document.getElementById("nomeNuova");
@@ -1505,13 +1635,14 @@
 
         if (soloAscolto) {
             scelta.hidden=true;
+            document.getElementById("caricaCartella").hidden=true;
             document.getElementById("notaSoloAscolto").hidden=false;
         }
 
         if (soloAscolto) {
             setInterval(function () {
                 if (document.visibilityState!=="visible") return;
-                if (Date.now() - ultima<55000) return;
+                if (Date.now() - ultimaSync<55000) return;
                 sincronizza();
             }, 60000);
         }
